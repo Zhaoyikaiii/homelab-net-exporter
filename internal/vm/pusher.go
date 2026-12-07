@@ -21,7 +21,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"beat/internal/config"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/config"
 )
 
 const (

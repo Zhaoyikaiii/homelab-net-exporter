@@ -1,4 +1,4 @@
-module beat
+module github.com/Zhaoyikaiii/homelab-net-exporter
 
 go 1.26.5
 

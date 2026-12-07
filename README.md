@@ -1,6 +1,6 @@
-# beat
+# homelab-net-exporter
 
-Lightweight Prometheus exporter and VictoriaMetrics pusher for a homelab **Cudy OpenWrt** router (`TR3000`) and **ZTE F50** 5G CPE.
+Lightweight Prometheus exporter, VictoriaMetrics pusher, and Grafana dashboard suite for homelab networking — currently supporting **Cudy OpenWrt** routers (`TR3000`) and **ZTE F50** 5G CPEs (CLI binary: `beat`).
 
 ## Features
 

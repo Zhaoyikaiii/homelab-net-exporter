@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"beat/internal/config"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/config"
 )
 
 // Client maintains a pooled SSH connection to the Cudy OpenWrt router.

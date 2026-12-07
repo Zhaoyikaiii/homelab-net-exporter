@@ -15,7 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"beat/internal/config"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/config"
 )
 
 func TestResolveEndpoint(tst *testing.T) {

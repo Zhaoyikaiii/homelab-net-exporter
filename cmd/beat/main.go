@@ -19,11 +19,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/common/expfmt"
 
-	"beat/internal/config"
-	"beat/internal/cudy"
-	"beat/internal/f50"
-	"beat/internal/metrics"
-	"beat/internal/vm"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/config"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/cudy"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/f50"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/metrics"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/vm"
 )
 
 func main() {

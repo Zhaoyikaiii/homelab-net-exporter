@@ -6,8 +6,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"beat/internal/cudy"
-	"beat/internal/f50"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/cudy"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/f50"
 )
 
 func TestCollectorGatherCudyAndF50(tst *testing.T) {

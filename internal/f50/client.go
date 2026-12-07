@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"beat/internal/config"
+	"github.com/Zhaoyikaiii/homelab-net-exporter/internal/config"
 )
 
 const (
