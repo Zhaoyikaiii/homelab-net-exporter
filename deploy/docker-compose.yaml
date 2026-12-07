@@ -1,0 +1,61 @@
+services:
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.115.0
+    container_name: beat-victoriametrics
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8428:8428"
+    command:
+      - "--storageDataPath=/storage"
+      - "--retentionPeriod=90d"
+      - "--httpListenAddr=:8428"
+      - "--search.latencyOffset=5s"
+    volumes:
+      - vm-data:/storage
+
+  beat:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: beat-exporter
+    restart: unless-stopped
+    depends_on:
+      - victoriametrics
+    working_dir: /app
+    ports:
+      - "127.0.0.1:9108:9108"
+    environment:
+      - BEAT_LISTEN_ADDR=:9108
+      - CUDY_ADMIN_FILE=/secrets/cudy-admin.local.md
+      - CUDY_KNOWN_HOSTS=/secrets/known_hosts
+      - F50_BASE_URL=http://192.168.0.1
+      - F50_PASSWORD=${F50_PASSWORD:-}
+      - VM_URL=http://victoriametrics:8428
+    volumes:
+      - ..:/app:ro
+      - ${CUDY_ADMIN_FILE_HOST:-./secrets/cudy-admin.local.md}:/secrets/cudy-admin.local.md:ro
+      - ${CUDY_KNOWN_HOSTS_HOST:-./secrets/known_hosts}:/secrets/known_hosts:ro
+
+  grafana:
+    image: grafana/grafana-oss:11.6.0
+    container_name: beat-grafana
+    restart: unless-stopped
+    depends_on:
+      - victoriametrics
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GF_SECURITY_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_USERS_DEFAULT_THEME=dark
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/01-homelab-network-overview.json
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  vm-data:
+  grafana-data:

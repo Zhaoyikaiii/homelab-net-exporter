@@ -1,0 +1,16 @@
+/beat
+/build/
+/beat.log
+/beat.pid
+/beat.yaml
+/.f50-password
+/*.local.md
+.DS_Store
+**/.DS_Store
+.env
+deploy/.env
+deploy/secrets/
+secrets/
+known_hosts
+*.key
+*.pem

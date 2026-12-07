@@ -1,0 +1,37 @@
+listen_addr: ":9108"
+metrics_path: "/metrics"
+interval: 15s
+scrape_timeout: 10s
+
+cudy:
+  enabled: true
+  admin_file: "./secrets/cudy-admin.local.md"
+  known_hosts_file: "./secrets/known_hosts"
+  port: 22
+  ping_targets:
+    - "192.168.0.1"
+    - "223.5.5.5"
+  ping_count: 2
+  services:
+    - "acc"
+
+f50:
+  enabled: true
+  base_url: "http://192.168.0.1"
+  # Optional: leave empty for public-only metrics, or configure password / password_file
+  # (or env F50_PASSWORD / F50_PASSWORD_FILE) to unlock 5G/LTE RSRP, SINR, traffic, and temps.
+  # password_file: "./.f50-password"
+
+vm:
+  # Leave empty to expose Prometheus /metrics only.
+  # Set to VictoriaMetrics base URL (e.g. http://127.0.0.1:8428) to push every interval.
+  url: ""
+  # auto | prometheus (/api/v1/import/prometheus) | remote_write (/api/v1/write)
+  format: "auto"
+  timeout: 5s
+  extra_labels:
+    site: "homelab"
+  # bearer_token: ""
+  # username: ""
+  # password: ""
+  # insecure_skip_verify: false

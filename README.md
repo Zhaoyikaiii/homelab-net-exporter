@@ -1,0 +1,93 @@
+# beat
+
+Lightweight Prometheus exporter and VictoriaMetrics pusher for a homelab **Cudy OpenWrt** router (`TR3000`) and **ZTE F50** 5G CPE.
+
+## Features
+
+- **Cudy OpenWrt (SSH single-probe)**: board/firmware info, uptime, load, memory, root/tmp filesystems, per-CPU time, thermal zones, conntrack usage, attached USB link speeds, logical interfaces, per-device Rx/Tx byte/packet/error/drop counters, Wi-Fi radios and per-station RSSI/rate/airtime/bytes (enriched with DHCP hostnames & ARP IPs), `procd` services, and ICMP ping RTT/loss.
+- **ZTE F50 5G CPE (HTTP goform API)**:
+  - **Public mode** (no password required): reachability, model, firmware, carrier, WAN mode, modem state, SIM PIN & lockout counters.
+  - **Authenticated mode** (`F50_PASSWORD`, `f50.password_file`, or local `.f50-password`): SHA-256 challenge login (`LD` nonce + cookie session reuse + bad-password backoff to avoid triggering F50 lockout), 5G NR / LTE serving-cell RSRP/RSRQ/SINR/band/ARFCN/PCI/CellID/CA (`network_information`), neighbor cell scan (`neighbor_cell_info`), attached Wi-Fi & USB LAN client inventory (`station_list` / `lan_station_list`), realtime/monthly/total traffic counters, and thermal sensors (when exposed by firmware).
+- **Prometheus + VictoriaMetrics dual output**:
+  - Pull mode: HTTP `/metrics` (default `:9108/metrics`) and `/healthz`.
+  - Push mode: direct push to VictoriaMetrics via gzip-compressed Prometheus text import (`/api/v1/import/prometheus`) or Snappy-compressed Prometheus Remote Write 1.0 (`/api/v1/write`).
+
+## Quick Start
+
+Run one collection cycle and print Prometheus metrics to stdout:
+
+```bash
+go run ./cmd/beat -once -dump-metrics
+```
+
+Build and run as an exporter (`:9108/metrics`) pushing to VictoriaMetrics:
+
+```bash
+go build -o beat ./cmd/beat
+VM_URL=http://127.0.0.1:8428 ./beat
+```
+
+Enable full F50 5G radio, traffic, and temperature metrics:
+
+```bash
+F50_PASSWORD='your-f50-webui-password' VM_URL=http://127.0.0.1:8428 ./beat
+```
+
+Use a custom YAML config (copy from `config.example.yaml`):
+
+```bash
+./beat -config ./beat.yaml
+```
+
+## Prometheus Scrape Config
+
+```yaml
+scrape_configs:
+  - job_name: beat-routers
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['127.0.0.1:9108']
+```
+
+## VictoriaMetrics Push Modes
+
+- `VM_URL=http://127.0.0.1:8428` (`format: auto`): pushes gzip-compressed Prometheus exposition text to `/api/v1/import/prometheus`.
+- `VM_URL=http://127.0.0.1:8428/api/v1/write` or `VM_FORMAT=remote_write`: pushes Snappy-compressed Prometheus Remote Write 1.0 protobuf to `/api/v1/write`.
+
+## Dashboards (VictoriaMetrics + Grafana)
+
+Configure local credential mounts via `deploy/.env` (see `deploy/.env.example`), build the Linux exporter binary, and start the full stack (VictoriaMetrics `127.0.0.1:8428`, beat exporter `127.0.0.1:9108`, Grafana `127.0.0.1:3000`):
+
+```bash
+cp deploy/.env.example deploy/.env
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o build/beat-linux ./cmd/beat
+docker compose -f deploy/docker-compose.yaml up -d --build
+```
+
+Open `http://127.0.0.1:3000` (anonymous viewer enabled; admin login `admin` / `admin`) to view the three dashboards under **HomeLab Network**:
+
+- `deploy/grafana/dashboards/01-homelab-network-overview.json`: Cudy + F50 overview, `eth2` uplink bandwidth, ICMP latency/loss, Wi-Fi client throughput, CPU/memory/conntrack, and beat scrape/push health.
+- `deploy/grafana/dashboards/02-cudy-router-wifi.json`: Cudy OpenWrt system breakdown, per-interface Rx/Tx and drop/error rates, Wi-Fi radio signal/noise, connected client table, RSSI and airtime trends.
+- `deploy/grafana/dashboards/03-f50-5g-cpe.json`: ZTE F50 5G NR / LTE RSRP/RSRQ/SINR, serving cell metadata, 5G neighbor cell table & RSRP comparison, direct Wi-Fi/USB LAN clients, cellular vs `eth2` throughput comparison, monthly traffic, and Cudy-to-F50 USB/ICMP link health.
+
+All three JSON files use a `${datasource}` Prometheus variable and can also be imported directly into an existing Grafana instance.
+
+## Example PromQL Queries
+
+```promql
+# Cudy F50 uplink download/upload throughput (bytes/s)
+rate(cudy_network_receive_bytes_total{device="eth2"}[1m])
+rate(cudy_network_transmit_bytes_total{device="eth2"}[1m])
+
+# Cudy -> F50 ICMP RTT (ms) & packet loss
+cudy_ping_rtt_avg_seconds{target="192.168.0.1"} * 1000
+cudy_ping_packet_loss_ratio{target="192.168.0.1"}
+
+# Connected Wi-Fi clients by signal strength (dBm)
+cudy_wifi_station_signal_dbm
+
+# F50 5G NR signal quality & modem temperature (authenticated mode)
+f50_nr5g_rsrp_dbm
+f50_nr5g_sinr_db
+f50_temperature_celsius
+```
