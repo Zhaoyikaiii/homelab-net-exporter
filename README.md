@@ -8,9 +8,23 @@ Lightweight Prometheus exporter, VictoriaMetrics pusher, and Grafana dashboard s
 - **ZTE F50 5G CPE (HTTP goform API)**:
   - **Public mode** (no password required): reachability, model, firmware, carrier, WAN mode, modem state, SIM PIN & lockout counters.
   - **Authenticated mode** (`F50_PASSWORD`, `f50.password_file`, or local `.f50-password`): SHA-256 challenge login (`LD` nonce + cookie session reuse + bad-password backoff to avoid triggering F50 lockout), 5G NR / LTE serving-cell RSRP/RSRQ/SINR/band/ARFCN/PCI/CellID/CA (`network_information`), neighbor cell scan (`neighbor_cell_info`), attached Wi-Fi & USB LAN client inventory (`station_list` / `lan_station_list`), realtime/monthly/total traffic counters, and thermal sensors (when exposed by firmware).
+  - Signal metrics skip unavailable readings, including the F50's 32-bit integer limits (`2147483647` and `-2147483648`), and values with magnitude above 500. A valid alternate radio field is used when available.
 - **Prometheus + VictoriaMetrics dual output**:
   - Pull mode: HTTP `/metrics` (default `:9108/metrics`) and `/healthz`.
   - Push mode: direct push to VictoriaMetrics via gzip-compressed Prometheus text import (`/api/v1/import/prometheus`) or Snappy-compressed Prometheus Remote Write 1.0 (`/api/v1/write`).
+
+## F50 USB reboot telemetry
+
+Cudy's read-only SSH probe reads USB sysfs and the latest 200 matching kernel messages from `logread`. These metrics are available independently of the F50 WebUI.
+
+| Metric | Meaning |
+| --- | --- |
+| `cudy_usb_device_devnum` | Current USB device number on the router. Select `{product="F50"}` to follow the modem across re-enumerations. |
+| `cudy_usb_kernel_events_total` | Counts events across all USB ports. The `event` label is one of `disconnect`, `fullspeed_boot`, `superspeed_enum`, `cdc_ether_register`, `cdc_ether_unregister`, `over_current`, or `under_voltage`. |
+| `cudy_usb_reboot_fingerprints_total` | Counts a disconnect followed by full-speed enumeration on the companion bus at the same port path, then SuperSpeed enumeration and CDC Ethernet registration on the original bus, all within 60 seconds. |
+| `cudy_usb_last_reboot_kernel_uptime_seconds` | Router uptime at the registration that completed the latest fingerprint. Appears after the first match in each Cudy boot. |
+
+Counters start with the visible log tail when the exporter starts and keep their totals across Cudy reboots. Events that rotate out between probes can be missed.
 
 ## Quick Start
 
@@ -68,7 +82,7 @@ Open `http://127.0.0.1:3000` (anonymous viewer enabled; admin login `admin` / `a
 
 - `deploy/grafana/dashboards/01-homelab-network-overview.json`: Cudy + F50 overview, `eth2` uplink bandwidth, ICMP latency/loss, Wi-Fi client throughput, CPU/memory/conntrack, and beat scrape/push health.
 - `deploy/grafana/dashboards/02-cudy-router-wifi.json`: Cudy OpenWrt system breakdown, per-interface Rx/Tx and drop/error rates, Wi-Fi radio signal/noise, connected client table, RSSI and airtime trends.
-- `deploy/grafana/dashboards/03-f50-5g-cpe.json`: ZTE F50 5G NR / LTE RSRP/RSRQ/SINR, serving cell metadata, 5G neighbor cell table & RSRP comparison, direct Wi-Fi/USB LAN clients, cellular vs `eth2` throughput comparison, monthly traffic, and Cudy-to-F50 USB/ICMP link health.
+- `deploy/grafana/dashboards/03-f50-5g-cpe.json` covers ZTE F50 5G NR / LTE RSRP/RSRQ/SINR, serving cell metadata, the 5G neighbor cell table and RSRP comparison, direct Wi-Fi/USB LAN clients, cellular vs `eth2` throughput, monthly traffic, Cudy-to-F50 USB/ICMP link health, USB reboot fingerprints, and USB device number history.
 
 All three JSON files use a `${datasource}` Prometheus variable and can also be imported directly into an existing Grafana instance.
 

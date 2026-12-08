@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -28,10 +29,69 @@ type vmPushState struct {
 	hasRun          bool
 }
 
+var usbEventTypes = [...]string{
+	cudy.USBDisconnect, cudy.USBFullSpeedBoot, cudy.USBSuperSpeedEnum,
+	cudy.USBCDCRegister, cudy.USBCDCUnregister, cudy.USBOverCurrent, cudy.USBUnderVoltage,
+}
+
+type usbLogMetrics struct {
+	events           [len(usbEventTypes)]uint64
+	fingerprints     uint64
+	lastRebootUptime float64
+	hasLastReboot    bool
+}
+
+type usbLogState struct {
+	uptime  float64
+	seen    map[cudy.USBLogEvent]bool // A true value marks a full-speed boot already counted in a fingerprint.
+	history []cudy.USBLogEvent
+	metrics usbLogMetrics
+}
+
+func (state *usbLogState) update(snap cudy.Snapshot) {
+	uptime := snap.System.UptimeSeconds
+	if !snap.System.HasUptime && uptime == 0 {
+		return // Wait for a valid boot clock before attributing the buffered events.
+	}
+	if uptime < state.uptime {
+		clear(state.seen)
+		state.history = nil
+		state.metrics.hasLastReboot = false
+	}
+	state.uptime = uptime
+	if state.seen == nil {
+		state.seen = make(map[cudy.USBLogEvent]bool)
+	}
+	for _, event := range snap.USBLogEvents {
+		if _, seen := state.seen[event]; seen {
+			continue
+		}
+		idx := slices.Index(usbEventTypes[:], event.EventType)
+		if idx < 0 {
+			continue
+		}
+		state.metrics.events[idx]++
+		if boot, matched := cudy.MatchUSBReboot(state.history, event); matched && !state.seen[boot] {
+			state.seen[boot] = true
+			state.metrics.fingerprints++
+			state.metrics.lastRebootUptime = event.KernelUptimeSec
+			state.metrics.hasLastReboot = true
+		}
+		state.history = append(state.history, event)
+		state.seen[event] = false
+	}
+	// Retain the replayable log tail and any older stages still in the fingerprint window.
+	for len(state.history) > cudy.USBLogLimit && state.history[0].KernelUptimeSec < uptime-cudy.USBRebootWindowSeconds {
+		delete(state.seen, state.history[0])
+		state.history = state.history[1:]
+	}
+}
+
 // Collector exposes Cudy, F50, and beat self-health telemetry as Prometheus metrics.
 type Collector struct {
 	mu           sync.RWMutex
 	cudySnapshot cudy.Snapshot
+	usbLog       usbLogState
 	hasCudy      bool
 	f50Snapshot  f50.Snapshot
 	hasF50       bool
@@ -68,6 +128,10 @@ type Collector struct {
 	descCudyConntrackCount   *prometheus.Desc
 	descCudyConntrackMax     *prometheus.Desc
 	descCudyUSBSpeed         *prometheus.Desc
+	descCudyUSBDevNum        *prometheus.Desc
+	descCudyUSBKernelEvents  *prometheus.Desc
+	descCudyUSBReboots       *prometheus.Desc
+	descCudyUSBLastReboot    *prometheus.Desc
 	descCudyIfaceInfo        *prometheus.Desc
 	descCudyIfaceUp          *prometheus.Desc
 	descCudyIfaceAvail       *prometheus.Desc
@@ -167,6 +231,7 @@ type Collector struct {
 // NewCollector creates a Collector with all Prometheus metric descriptors initialized.
 func NewCollector(vmConfigured bool) *Collector {
 	stationLabels := []string{"iface", "ssid", "mac", "ip", "hostname"}
+	usbDeviceLabels := []string{"bus_id", "vendor_id", "product_id", "product"}
 	return &Collector{
 		scrapes: make(map[string]*scrapeState),
 		vmPush:  vmPushState{configured: vmConfigured},
@@ -200,7 +265,11 @@ func NewCollector(vmConfigured bool) *Collector {
 		descCudyThermalTemp:      prometheus.NewDesc("cudy_thermal_temperature_celsius", "Cudy thermal zone temperature in degrees Celsius.", []string{"zone", "type"}, nil),
 		descCudyConntrackCount:   prometheus.NewDesc("cudy_conntrack_entries", "Current number of netfilter conntrack entries on Cudy.", nil, nil),
 		descCudyConntrackMax:     prometheus.NewDesc("cudy_conntrack_max", "Maximum netfilter conntrack entries configured on Cudy.", nil, nil),
-		descCudyUSBSpeed:         prometheus.NewDesc("cudy_usb_device_speed_mbps", "Negotiated link speed of an attached USB device in Mbps.", []string{"bus_id", "vendor_id", "product_id", "product"}, nil),
+		descCudyUSBSpeed:         prometheus.NewDesc("cudy_usb_device_speed_mbps", "Negotiated link speed of an attached USB device in Mbps.", usbDeviceLabels, nil),
+		descCudyUSBDevNum:        prometheus.NewDesc("cudy_usb_device_devnum", "Device number assigned by Cudy at USB enumeration.", usbDeviceLabels, nil),
+		descCudyUSBKernelEvents:  prometheus.NewDesc("cudy_usb_kernel_events_total", "USB kernel events observed on Cudy by event type.", []string{"event"}, nil),
+		descCudyUSBReboots:       prometheus.NewDesc("cudy_usb_reboot_fingerprints_total", "Completed F50-style USB reboot sequences observed on Cudy.", nil, nil),
+		descCudyUSBLastReboot:    prometheus.NewDesc("cudy_usb_last_reboot_kernel_uptime_seconds", "Cudy kernel uptime at the final CDC registration of the latest F50-style reboot in this router boot.", nil, nil),
 		descCudyIfaceInfo:        prometheus.NewDesc("cudy_interface_info", "Logical netifd interface metadata on Cudy.", []string{"interface", "device", "proto", "ipv4", "gateway"}, nil),
 		descCudyIfaceUp:          prometheus.NewDesc("cudy_interface_up", "Whether a Cudy logical interface is up (1) or down (0).", []string{"interface", "device"}, nil),
 		descCudyIfaceAvail:       prometheus.NewDesc("cudy_interface_available", "Whether a Cudy logical interface is available (1) or unavailable (0).", []string{"interface", "device"}, nil),
@@ -313,6 +382,7 @@ func (collector *Collector) UpdateCudy(snapshot cudy.Snapshot, duration time.Dur
 	}
 	state.up = true
 	state.lastSuccessUnix = float64(snapshot.CollectedAt.UnixNano()) / 1e9
+	collector.usbLog.update(snapshot)
 	collector.cudySnapshot = snapshot
 	collector.hasCudy = true
 }
@@ -367,7 +437,8 @@ func (collector *Collector) Describe(ch chan<- *prometheus.Desc) {
 		collector.descCudyMemTotal, collector.descCudyMemFree, collector.descCudyMemAvail, collector.descCudyMemBuf, collector.descCudyMemCached, collector.descCudyMemShared,
 		collector.descCudyFSTotal, collector.descCudyFSUsed, collector.descCudyFSFree, collector.descCudyFSAvail,
 		collector.descCudyCPUSeconds, collector.descCudyThermalTemp, collector.descCudyConntrackCount, collector.descCudyConntrackMax,
-		collector.descCudyUSBSpeed, collector.descCudyIfaceInfo, collector.descCudyIfaceUp, collector.descCudyIfaceAvail, collector.descCudyIfaceUptime, collector.descCudyIfaceMetric,
+		collector.descCudyUSBSpeed, collector.descCudyUSBDevNum, collector.descCudyUSBKernelEvents, collector.descCudyUSBReboots, collector.descCudyUSBLastReboot,
+		collector.descCudyIfaceInfo, collector.descCudyIfaceUp, collector.descCudyIfaceAvail, collector.descCudyIfaceUptime, collector.descCudyIfaceMetric,
 		collector.descCudyDevInfo, collector.descCudyDevUp, collector.descCudyDevCarrier, collector.descCudyDevMTU, collector.descCudyDevSpeed,
 		collector.descCudyNetRxBytes, collector.descCudyNetTxBytes, collector.descCudyNetRxPackets, collector.descCudyNetTxPackets,
 		collector.descCudyNetRxErrors, collector.descCudyNetTxErrors, collector.descCudyNetRxDropped, collector.descCudyNetTxDropped,
@@ -403,6 +474,7 @@ func descOrSkip(desc *prometheus.Desc) *prometheus.Desc {
 func (collector *Collector) Collect(ch chan<- prometheus.Metric) {
 	collector.mu.RLock()
 	cudySnap := collector.cudySnapshot
+	usbMetrics := collector.usbLog.metrics
 	hasCudy := collector.hasCudy
 	f50Snap := collector.f50Snapshot
 	hasF50 := collector.hasF50
@@ -436,14 +508,14 @@ func (collector *Collector) Collect(ch chan<- prometheus.Metric) {
 	}
 
 	if hasCudy {
-		collector.collectCudy(ch, cudySnap)
+		collector.collectCudy(ch, cudySnap, usbMetrics)
 	}
 	if hasF50 {
 		collector.collectF50(ch, f50Snap)
 	}
 }
 
-func (collector *Collector) collectCudy(ch chan<- prometheus.Metric, snap cudy.Snapshot) {
+func (collector *Collector) collectCudy(ch chan<- prometheus.Metric, snap cudy.Snapshot, usbMetrics usbLogMetrics) {
 	board := snap.Board
 	if board.Model != "" || board.Hostname != "" || board.Version != "" {
 		ch <- prometheus.MustNewConstMetric(collector.descCudyBoardInfo, prometheus.GaugeValue, 1, board.Model, board.BoardName, board.Hostname, board.Kernel, board.Version, board.Revision, board.Target)
@@ -513,6 +585,16 @@ func (collector *Collector) collectCudy(ch chan<- prometheus.Metric, snap cudy.S
 		}
 		seenUSB[usbDev.BusID] = struct{}{}
 		ch <- prometheus.MustNewConstMetric(collector.descCudyUSBSpeed, prometheus.GaugeValue, usbDev.SpeedMbps, usbDev.BusID, usbDev.VendorID, usbDev.ProductID, usbDev.Product)
+		if usbDev.HasDevNum {
+			ch <- prometheus.MustNewConstMetric(collector.descCudyUSBDevNum, prometheus.GaugeValue, usbDev.DevNum, usbDev.BusID, usbDev.VendorID, usbDev.ProductID, usbDev.Product)
+		}
+	}
+	for idx, count := range usbMetrics.events {
+		ch <- prometheus.MustNewConstMetric(collector.descCudyUSBKernelEvents, prometheus.CounterValue, float64(count), usbEventTypes[idx])
+	}
+	ch <- prometheus.MustNewConstMetric(collector.descCudyUSBReboots, prometheus.CounterValue, float64(usbMetrics.fingerprints))
+	if usbMetrics.hasLastReboot {
+		ch <- prometheus.MustNewConstMetric(collector.descCudyUSBLastReboot, prometheus.GaugeValue, usbMetrics.lastRebootUptime)
 	}
 
 	seenIface := make(map[string]struct{}, len(snap.Interfaces))

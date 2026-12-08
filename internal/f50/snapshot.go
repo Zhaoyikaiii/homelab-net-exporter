@@ -531,7 +531,9 @@ func parseSignalFloat(raw string, mustBeNegative bool) OptionalFloat {
 	if !parsed.Valid {
 		return OptionalFloat{}
 	}
-	if parsed.Value == 255 || parsed.Value == -255 || parsed.Value == 32767 || parsed.Value == -32768 {
+	// The modem also reports 16- and 32-bit integer limits for unavailable signals.
+	magnitude := math.Abs(parsed.Value)
+	if magnitude == 255 || magnitude > 500 {
 		return OptionalFloat{}
 	}
 	if mustBeNegative && parsed.Value >= 0 {

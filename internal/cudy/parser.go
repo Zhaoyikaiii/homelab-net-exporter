@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,29 +13,52 @@ import (
 const (
 	loadScaleFactor = 65536.0
 	linuxUserHZ     = 100.0
+
+	USBLogLimit            = 200
+	USBRebootWindowSeconds = 60
+	USBDisconnect          = "disconnect"
+	USBFullSpeedBoot       = "fullspeed_boot"
+	USBSuperSpeedEnum      = "superspeed_enum"
+	USBCDCRegister         = "cdc_ether_register"
+	USBCDCUnregister       = "cdc_ether_unregister"
+	USBOverCurrent         = "over_current"
+	USBUnderVoltage        = "under_voltage"
+
+	// These expressions are shared with BusyBox grep -E in the probe.
+	kernelLogPrefix  = `kern\.[[:alpha:]]+[[:space:]]+kernel:[[:space:]]+\[[[:space:]]*([0-9]+[.]?[0-9]*)\][[:space:]]+`
+	usbBusIDPattern  = `[0-9]+-[0-9.]+`
+	usbDeviceMessage = `usb (` + usbBusIDPattern + `): (USB disconnect|new full-speed USB device|new SuperSpeed USB device)`
+	cdcEtherMessage  = `cdc_ether (` + usbBusIDPattern + `):[0-9]+\.[0-9]+ [^[:space:]]+: (register|unregister) 'cdc_ether'`
+	usbPowerFault    = `over-current|under-voltage`
 )
 
 var (
-	pingPacketRegex = regexp.MustCompile(`(\d+)\s+packets transmitted,\s+(\d+)\s+(?:packets\s+)?received`)
-	pingRTTRegex    = regexp.MustCompile(`(?:round-trip|rtt)[^=]*=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms`)
+	pingPacketRegex   = regexp.MustCompile(`(\d+)\s+packets transmitted,\s+(\d+)\s+(?:packets\s+)?received`)
+	pingRTTRegex      = regexp.MustCompile(`(?:round-trip|rtt)[^=]*=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms`)
+	kernelLogRegex    = regexp.MustCompile(`(?:^|\s)` + kernelLogPrefix + `(.+)$`)
+	usbDeviceLogRegex = regexp.MustCompile(`^` + usbDeviceMessage + `\b`)
+	cdcEtherLogRegex  = regexp.MustCompile(`^` + cdcEtherMessage)
+	usbPowerLogRegex  = regexp.MustCompile(`(?i)` + usbPowerFault)
+	usbPowerBusRegex  = regexp.MustCompile(`^(?:hub|usb) ((?:usb[0-9]+|` + usbBusIDPattern + `)(?:-port[0-9]+)?):`)
 )
 
 // Snapshot represents one full telemetry sample from the Cudy OpenWrt router.
 type Snapshot struct {
-	CollectedAt time.Time
-	Board       BoardInfo
-	System      SystemInfo
-	CPUStats    []CPUStat
-	Thermals    []ThermalZone
-	Conntrack   ConntrackInfo
-	USBDevices  []USBDevice
-	Interfaces  []LogicalInterface
-	Devices     []NetDevice
-	Radios      []WifiRadio
-	Stations    []WifiStation
-	DHCPLeases  []DHCPLease
-	Services    []ServiceStatus
-	Pings       []PingResult
+	CollectedAt  time.Time
+	Board        BoardInfo
+	System       SystemInfo
+	CPUStats     []CPUStat
+	Thermals     []ThermalZone
+	Conntrack    ConntrackInfo
+	USBDevices   []USBDevice
+	USBLogEvents []USBLogEvent
+	Interfaces   []LogicalInterface
+	Devices      []NetDevice
+	Radios       []WifiRadio
+	Stations     []WifiStation
+	DHCPLeases   []DHCPLease
+	Services     []ServiceStatus
+	Pings        []PingResult
 }
 
 // BoardInfo holds router hardware and firmware metadata.
@@ -51,6 +75,7 @@ type BoardInfo struct {
 // SystemInfo holds router uptime, load averages, memory, and filesystems.
 type SystemInfo struct {
 	UptimeSeconds  float64
+	HasUptime      bool
 	Load1          float64
 	Load5          float64
 	Load15         float64
@@ -104,6 +129,15 @@ type USBDevice struct {
 	ProductID string
 	SpeedMbps float64
 	Product   string
+	DevNum    float64
+	HasDevNum bool
+}
+
+// USBLogEvent identifies one kernel message within a Cudy boot.
+type USBLogEvent struct {
+	KernelUptimeSec float64
+	EventType       string
+	BusID           string
 }
 
 // LogicalInterface represents an OpenWrt netifd logical interface.
@@ -231,6 +265,9 @@ func ParseProbeOutput(raw string, collectedAt time.Time) (Snapshot, error) {
 	if usbText := sections["USB"]; usbText != "" {
 		snapshot.USBDevices = parseUSBDevices(usbText)
 	}
+	if logText := sections["USBLOG"]; logText != "" {
+		snapshot.USBLogEvents = parseUSBLogEvents(logText)
+	}
 	if ifacesText := sections["IFACES"]; ifacesText != "" {
 		snapshot.Interfaces = parseInterfaces(ifacesText)
 	}
@@ -307,7 +344,7 @@ func parseBoard(raw string) BoardInfo {
 
 func parseSystemInfo(raw string) SystemInfo {
 	var payload struct {
-		Uptime float64   `json:"uptime"`
+		Uptime *float64  `json:"uptime"`
 		Load   []float64 `json:"load"`
 		Memory struct {
 			Total     float64 `json:"total"`
@@ -334,7 +371,6 @@ func parseSystemInfo(raw string) SystemInfo {
 		return SystemInfo{}
 	}
 	info := SystemInfo{
-		UptimeSeconds:  payload.Uptime,
 		MemTotalBytes:  payload.Memory.Total,
 		MemFreeBytes:   payload.Memory.Free,
 		MemAvailBytes:  payload.Memory.Available,
@@ -349,6 +385,10 @@ func parseSystemInfo(raw string) SystemInfo {
 		TmpFreeBytes:   payload.Tmp.Free * 1024,
 		TmpUsedBytes:   payload.Tmp.Used * 1024,
 		TmpAvailBytes:  payload.Tmp.Avail * 1024,
+	}
+	if payload.Uptime != nil && *payload.Uptime >= 0 {
+		info.UptimeSeconds = *payload.Uptime
+		info.HasUptime = true
 	}
 	if len(payload.Load) >= 3 {
 		info.Load1 = payload.Load[0] / loadScaleFactor
@@ -433,15 +473,114 @@ func parseUSBDevices(raw string) []USBDevice {
 		if len(parts) >= 5 {
 			product = strings.TrimSpace(parts[4])
 		}
-		devices = append(devices, USBDevice{
+		device := USBDevice{
 			BusID:     strings.TrimSpace(parts[0]),
 			VendorID:  strings.TrimSpace(parts[1]),
 			ProductID: strings.TrimSpace(parts[2]),
 			SpeedMbps: speed,
 			Product:   product,
-		})
+		}
+		if len(parts) >= 6 {
+			if n, err := strconv.ParseUint(strings.TrimSpace(parts[5]), 10, 32); err == nil && n > 0 {
+				device.DevNum, device.HasDevNum = float64(n), true
+			}
+		}
+		devices = append(devices, device)
 	}
 	return devices
+}
+
+func parseUSBLogEvents(raw string) []USBLogEvent {
+	var events []USBLogEvent
+	for _, line := range strings.Split(raw, "\n") {
+		m := kernelLogRegex.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		uptime, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			continue
+		}
+		eventType, busID := parseUSBLogMessage(m[2])
+		if eventType != "" {
+			events = append(events, USBLogEvent{uptime, eventType, strings.Clone(busID)})
+		}
+	}
+	return events
+}
+
+func parseUSBLogMessage(message string) (eventType, busID string) {
+	if m := usbDeviceLogRegex.FindStringSubmatch(message); m != nil {
+		switch m[2] {
+		case "USB disconnect":
+			return USBDisconnect, m[1]
+		case "new full-speed USB device":
+			return USBFullSpeedBoot, m[1]
+		case "new SuperSpeed USB device":
+			return USBSuperSpeedEnum, m[1]
+		}
+	}
+	if m := cdcEtherLogRegex.FindStringSubmatch(message); m != nil {
+		if m[2] == "register" {
+			return USBCDCRegister, m[1]
+		}
+		return USBCDCUnregister, m[1]
+	}
+	if fault := usbPowerLogRegex.FindString(message); fault != "" {
+		if m := usbPowerBusRegex.FindStringSubmatch(message); m != nil {
+			busID = m[1]
+		}
+		if strings.EqualFold(fault, "over-current") {
+			return USBOverCurrent, busID
+		}
+		return USBUnderVoltage, busID
+	}
+	return "", ""
+}
+
+// MatchUSBReboot returns the full-speed boot event for a completed CDC registration.
+// The companion bus uses the same port path as the original SuperSpeed bus.
+func MatchUSBReboot(history []USBLogEvent, event USBLogEvent) (USBLogEvent, bool) {
+	if event.EventType != USBCDCRegister {
+		return USBLogEvent{}, false
+	}
+	var boot USBLogEvent
+	_, port, _ := strings.Cut(event.BusID, "-")
+	want := USBSuperSpeedEnum
+	before := event.KernelUptimeSec
+	for _, prev := range slices.Backward(history) {
+		if prev.KernelUptimeSec < event.KernelUptimeSec-USBRebootWindowSeconds {
+			break
+		}
+		sameBus := prev.BusID == event.BusID
+		if sameBus && prev.EventType == USBCDCRegister {
+			break // An earlier registration already closed this sequence.
+		}
+		if prev.EventType != want || prev.KernelUptimeSec > before {
+			continue
+		}
+		switch want {
+		case USBSuperSpeedEnum:
+			if !sameBus {
+				continue
+			}
+			want = USBFullSpeedBoot
+		case USBFullSpeedBoot:
+			_, bootPort, _ := strings.Cut(prev.BusID, "-")
+			if sameBus || bootPort != port {
+				continue
+			}
+			boot = prev
+			want = USBDisconnect
+		case USBDisconnect:
+			if sameBus {
+				return boot, true
+			}
+			continue
+		}
+		before = prev.KernelUptimeSec
+	}
+	return USBLogEvent{}, false
 }
 
 func parseInterfaces(raw string) []LogicalInterface {
@@ -950,7 +1089,9 @@ func BuildProbeCommand(services []string, pingTargets []string, pingCount int) s
 	builder.WriteString("echo '===PROCSTAT==='; cat /proc/stat 2>/dev/null || true; ")
 	builder.WriteString("echo '===THERMAL==='; for zone in /sys/class/thermal/thermal_zone*; do [ -e \"$zone\" ] || continue; printf '%s\t%s\t%s\n' \"${zone##*/}\" \"$(cat \"$zone/type\" 2>/dev/null)\" \"$(cat \"$zone/temp\" 2>/dev/null)\"; done; ")
 	builder.WriteString("echo '===CONNTRACK==='; printf '%s\t%s\n' \"$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)\" \"$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)\"; ")
-	builder.WriteString("echo '===USB==='; for dev in /sys/bus/usb/devices/*; do [ -f \"$dev/idVendor\" ] || continue; printf '%s\t%s\t%s\t%s\t%s\n' \"${dev##*/}\" \"$(cat \"$dev/idVendor\" 2>/dev/null)\" \"$(cat \"$dev/idProduct\" 2>/dev/null)\" \"$(cat \"$dev/speed\" 2>/dev/null)\" \"$(cat \"$dev/product\" 2>/dev/null)\"; done; ")
+	builder.WriteString("echo '===USB==='; for dev in /sys/bus/usb/devices/*; do [ -f \"$dev/idVendor\" ] || continue; printf '%s\t%s\t%s\t%s\t%s\t%s\n' \"${dev##*/}\" \"$(cat \"$dev/idVendor\" 2>/dev/null)\" \"$(cat \"$dev/idProduct\" 2>/dev/null)\" \"$(cat \"$dev/speed\" 2>/dev/null)\" \"$(cat \"$dev/product\" 2>/dev/null)\" \"$(cat \"$dev/devnum\" 2>/dev/null)\"; done; ")
+	const usbLogFilter = kernelLogPrefix + "(" + usbDeviceMessage + "|" + cdcEtherMessage + "|.*(" + usbPowerFault + "))"
+	fmt.Fprintf(&builder, `echo '===USBLOG==='; logread 2>/dev/null | grep -Ei "%s" | tail -n %d; `, usbLogFilter, USBLogLimit)
 	builder.WriteString("echo '===IFACES==='; ubus call network.interface dump 2>/dev/null || true; ")
 	builder.WriteString("echo '===DEVICES==='; ubus call network.device status 2>/dev/null || true; ")
 	builder.WriteString("echo '===WIFI_INFO==='; for iface in $(iwinfo 2>/dev/null | awk '/ESSID:/ {print $1}'); do echo \"IFACE:$iface\"; iwinfo \"$iface\" info 2>/dev/null || true; echo \"CLIENTS:$iface\"; ubus call \"hostapd.$iface\" get_clients 2>/dev/null || true; done; ")

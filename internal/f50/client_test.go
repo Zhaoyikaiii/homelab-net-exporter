@@ -345,3 +345,30 @@ func TestParseFieldsFlymodemNetworkInformation(tst *testing.T) {
 		tst.Fatalf("unexpected client list: %+v lan=%+v", snapshot.Clients, snapshot.LANClients)
 	}
 }
+
+func TestParseFieldsSignalSentinels(tst *testing.T) {
+	for _, raw := range []string{"255", "-255", "32767", "-32768", "2147483647", "-2147483648", "500.1", "-500.1"} {
+		tst.Run(raw, func(tst *testing.T) {
+			fields := map[string]string{"Z5g_SINR": raw, "nr_rsrp": raw, "nr_rsrq": raw}
+			radio := ParseFields(fields, time.Time{}).Radio5G
+			if radio.SINR.Valid || radio.RSRP.Valid || radio.RSRQ.Valid {
+				tst.Fatalf("unexpected signal for %s: %+v", raw, radio)
+			}
+			fields["Nr_snr"] = "-3.5 dB"
+			fields["Z5g_rsrp"] = "-89 dBm"
+			fields["Z5g_rsrq"] = "-9.5 dB"
+			radio = ParseFields(fields, time.Time{}).Radio5G
+			if radio.SINR != (OptionalFloat{-3.5, true}) || radio.RSRP != (OptionalFloat{-89, true}) || radio.RSRQ != (OptionalFloat{-9.5, true}) {
+				tst.Fatalf("unexpected fallback signals: %+v", radio)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		raw  string
+		want float64
+	}{{"-6", -6}, {"0", 0}, {"21.5 dB", 21.5}} {
+		if got := parseSignalFloat(tc.raw, false); got != (OptionalFloat{tc.want, true}) {
+			tst.Errorf("SINR %q: got %+v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}

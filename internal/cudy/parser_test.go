@@ -2,6 +2,9 @@ package cudy
 
 import (
 	"math"
+	"os/exec"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,5 +99,134 @@ func TestExtractHostKeyAlgorithms(tst *testing.T) {
 	algs := extractHostKeyAlgorithms(knownHosts, "192.168.1.1", 22)
 	if len(algs) != 1 || algs[0] != "ssh-ed25519" {
 		tst.Fatalf("expected [ssh-ed25519], got %v", algs)
+	}
+}
+
+func TestParseUSBDevices(tst *testing.T) {
+	raw := "===USB===\n" +
+		"4-3.1\t19d2\t1353\t5000\tF50\t17\n" +
+		"3-2\t0000\t0001\t12\t\t8\n" +
+		"3-4\t0000\t0002\t12\tLegacy device\n" +
+		"3-5\t0000\t0003\t480\n" +
+		"3-6\t0000\t0004\t12\tUnknown\tbad\n"
+	snap, err := ParseProbeOutput(raw, time.Time{})
+	if err != nil {
+		tst.Fatal(err)
+	}
+	want := []USBDevice{
+		{BusID: "4-3.1", VendorID: "19d2", ProductID: "1353", SpeedMbps: 5000, Product: "F50", DevNum: 17, HasDevNum: true},
+		{BusID: "3-2", VendorID: "0000", ProductID: "0001", SpeedMbps: 12, DevNum: 8, HasDevNum: true},
+		{BusID: "3-4", VendorID: "0000", ProductID: "0002", SpeedMbps: 12, Product: "Legacy device"},
+		{BusID: "3-5", VendorID: "0000", ProductID: "0003", SpeedMbps: 480},
+		{BusID: "3-6", VendorID: "0000", ProductID: "0004", SpeedMbps: 12, Product: "Unknown"},
+	}
+	if !slices.Equal(snap.USBDevices, want) {
+		tst.Errorf("USB devices = %+v, want %+v", snap.USBDevices, want)
+	}
+}
+
+const usbRebootLog = `Mon Jan  1 00:02:00 2024 kern.info kernel: [  120.001] usb 4-3.1: USB disconnect, device number 7
+Mon Jan  1 00:02:00 2024 kern.info kernel: [  120.002] cdc_ether 4-3.1:1.0 eth5: unregister 'cdc_ether' usb-test-3.1, CDC Ethernet Device
+Mon Jan  1 00:02:04 2024 kern.info kernel: [  124.125] usb 3-3.1: new full-speed USB device number 5 using xhci-hcd
+Mon Jan  1 00:02:07 2024 kern.info kernel: [  127.123] usb 3-3.1: USB disconnect, device number 5
+Mon Jan  1 00:02:15 2024 kern.info kernel: [  135.250] usb 4-3.1: new SuperSpeed USB device number 8 using xhci-hcd
+Mon Jan  1 00:02:21 2024 kern.info kernel: [  141.375] usb 4-3.1: USB disconnect, device number 8
+Mon Jan  1 00:02:29 2024 kern.info kernel: [  149.500] usb 4-3.1: new SuperSpeed USB device number 9 using xhci-hcd
+Mon Jan  1 00:02:30 2024 kern.info kernel: [  150.001] cdc_ether 4-3.1:1.0 eth5: register 'cdc_ether' at usb-test-3.1, CDC Ethernet Device
+Mon Jan  1 00:02:32 2024 kern.warn kernel: [  152.000] usb usb4-port3: over-current condition
+Mon Jan  1 00:02:33 2024 kern.err kernel: [  153.000] Under-voltage detected!`
+
+const usbNoiseLog = `Mon Jan  1 00:02:34 2024 daemon.info app: [154.1] usb 4-3.1: USB disconnect
+Mon Jan  1 00:02:34 2024 kern.info kernel: [154.2] usb 3-3.1: new high-speed USB device number 6 using xhci-hcd
+Mon Jan  1 00:02:34 2024 kern.info kernel: [154.3] usbcore: registered new interface driver cdc_ether
+Mon Jan  1 00:02:34 2024 kern.info kernel: [154.4] cdc_ether 4-3.1:1.0 eth5: kevent 12 may have been dropped
+Mon Jan  1 00:02:34 2024 kern.info kernel: [invalid] usb 4-3.1: USB disconnect`
+
+func TestParseUSBLog(tst *testing.T) {
+	snap, err := ParseProbeOutput("===USBLOG===\n"+usbRebootLog+"\n"+usbNoiseLog, time.Time{})
+	if err != nil {
+		tst.Fatal(err)
+	}
+	want := []USBLogEvent{
+		{120.001, "disconnect", "4-3.1"}, {120.002, "cdc_ether_unregister", "4-3.1"},
+		{124.125, "fullspeed_boot", "3-3.1"}, {127.123, "disconnect", "3-3.1"},
+		{135.250, "superspeed_enum", "4-3.1"}, {141.375, "disconnect", "4-3.1"},
+		{149.500, "superspeed_enum", "4-3.1"}, {150.001, "cdc_ether_register", "4-3.1"},
+		{152, "over_current", "usb4-port3"}, {153, "under_voltage", ""},
+	}
+	if !slices.Equal(snap.USBLogEvents, want) {
+		tst.Fatalf("USB log events = %+v, want %+v", snap.USBLogEvents, want)
+	}
+	var reboots []float64
+	for i, event := range snap.USBLogEvents {
+		if boot, matched := MatchUSBReboot(snap.USBLogEvents[:i], event); matched {
+			if boot != want[2] {
+				tst.Errorf("matched boot stage %+v, want %+v", boot, want[2])
+			}
+			reboots = append(reboots, event.KernelUptimeSec)
+		}
+	}
+	if !slices.Equal(reboots, []float64{150.001}) {
+		tst.Errorf("fingerprints completed at %v, want [150.001]", reboots)
+	}
+}
+
+func TestUSBRebootFingerprint(tst *testing.T) {
+	disconnect := USBLogEvent{10, USBDisconnect, "8-2"}
+	boot := USBLogEvent{14, USBFullSpeedBoot, "7-2"}
+	super := USBLogEvent{20, USBSuperSpeedEnum, "8-2"}
+	register := USBLogEvent{40, USBCDCRegister, "8-2"}
+	for _, tc := range []struct {
+		name    string
+		history []USBLogEvent
+		end     USBLogEvent
+		want    bool
+	}{
+		{"within window", []USBLogEvent{disconnect, boot, super}, USBLogEvent{70, USBCDCRegister, "8-2"}, true},
+		{"too late", []USBLogEvent{disconnect, boot, super}, USBLogEvent{70.001, USBCDCRegister, "8-2"}, false},
+		{"missing disconnect", []USBLogEvent{boot, super}, register, false},
+		{"ordinary reconnect", []USBLogEvent{disconnect, super}, register, false},
+		{"missing superspeed", []USBLogEvent{disconnect, boot}, register, false},
+		{"boot on another port", []USBLogEvent{disconnect, {14, USBFullSpeedBoot, "7-3"}, super}, register, false},
+		{"same bus as boot", []USBLogEvent{disconnect, {14, USBFullSpeedBoot, "8-2"}, super}, register, false},
+		{"superspeed on another bus", []USBLogEvent{disconnect, boot, {20, USBSuperSpeedEnum, "9-2"}}, register, false},
+		{"boot after superspeed", []USBLogEvent{disconnect, super, {25, USBFullSpeedBoot, "7-2"}}, register, false},
+		{"inverted kernel timestamps", []USBLogEvent{disconnect, {25, USBFullSpeedBoot, "7-2"}, super}, register, false},
+		{"register on another bus", []USBLogEvent{disconnect, boot, super}, USBLogEvent{40, USBCDCRegister, "9-2"}, false},
+		{"repeat registration", []USBLogEvent{disconnect, boot, super, register, {41, USBSuperSpeedEnum, "8-2"}}, USBLogEvent{42, USBCDCRegister, "8-2"}, false},
+		{"second boot on same port", []USBLogEvent{disconnect, boot, super, register, {41, USBDisconnect, "8-2"}, {45, USBFullSpeedBoot, "7-2"}, {50, USBSuperSpeedEnum, "8-2"}}, USBLogEvent{60, USBCDCRegister, "8-2"}, true},
+	} {
+		tst.Run(tc.name, func(tst *testing.T) {
+			if _, matched := MatchUSBReboot(tc.history, tc.end); matched != tc.want {
+				tst.Errorf("matched = %t, want %t", matched, tc.want)
+			}
+		})
+	}
+}
+
+func TestUSBLogProbeFilter(tst *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		tst.Skip("POSIX shell unavailable")
+	}
+	command := BuildProbeCommand(nil, nil, 0)
+	if _, err := exec.Command(sh, "-n", "-c", command).CombinedOutput(); err != nil {
+		tst.Fatalf("invalid shell probe: %v", err)
+	}
+	_, section, ok := strings.Cut(command, "echo '===USBLOG==='; ")
+	if !ok {
+		tst.Fatal("missing USBLOG section")
+	}
+	pipeline, _, _ := strings.Cut(section, "; ")
+	cmd := exec.Command(sh, "-c", "logread() { cat; }; "+pipeline)
+	old := "kern.info kernel: [1.0] usb 9-2: USB disconnect\n"
+	cmd.Stdin = strings.NewReader(strings.Repeat(old, USBLogLimit) + usbRebootLog + "\n" + strings.Repeat(usbNoiseLog+"\n", USBLogLimit))
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		tst.Fatal(err)
+	}
+	want := strings.Repeat(old, USBLogLimit-len(strings.Split(usbRebootLog, "\n"))) + usbRebootLog + "\n"
+	if string(got) != want {
+		tst.Fatalf("expected the last %d matching kernel messages, got %d lines", USBLogLimit, strings.Count(string(got), "\n"))
 	}
 }

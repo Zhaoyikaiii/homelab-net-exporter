@@ -594,6 +594,54 @@
       ],
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": { "showHeader": true }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "F50 USB 重启指纹与 Cudy USB 断开 / 重新注册（累计）",
+      "description": "重启指纹来自同一端口在 60 秒内完成的 USB 重枚举序列。断开、注销和注册事件覆盖 Cudy 的所有 USB 端口。",
+      "gridPos": { "h": 8, "w": 15, "x": 0, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cudy_usb_reboot_fingerprints_total",
+          "legendFormat": "F50 重启指纹",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" }
+        },
+        {
+          "refId": "B",
+          "expr": "cudy_usb_kernel_events_total{event=~\"disconnect|cdc_ether_unregister|cdc_ether_register\"}",
+          "legendFormat": "{{event}}",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "decimals": 0, "min": 0, "custom": { "drawStyle": "line", "lineInterpolation": "stepAfter", "showPoints": "never" } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "F50 USB 设备编号 (devnum)",
+      "description": "Cudy 在每次 USB 枚举时分配设备编号。",
+      "gridPos": { "h": 8, "w": 9, "x": 15, "y": 41 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cudy_usb_device_devnum{product=\"F50\"}",
+          "legendFormat": "F50 · {{bus_id}}",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "decimals": 0, "custom": { "drawStyle": "line", "lineInterpolation": "stepAfter", "showPoints": "auto", "spanNulls": false } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     }
   ],
   "refresh": "15s",
@@ -617,5 +665,5 @@
   "timezone": "browser",
   "title": "ZTE F50 5G CPE Telemetry",
   "uid": "f50-5g-cpe",
-  "version": 1
+  "version": 2
 }
