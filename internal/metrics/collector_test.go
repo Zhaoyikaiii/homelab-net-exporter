@@ -129,7 +129,7 @@ func TestCollectorUSBLogAcrossScrapes(tst *testing.T) {
 		collector.UpdateCudy(snap, time.Second, nil)
 	}
 	want := map[string]float64{
-		"disconnect": 0, "fullspeed_boot": 0, "superspeed_enum": 0,
+		"disconnect": 0, "fullspeed_boot": 0, "highspeed_enum": 0, "superspeed_enum": 0,
 		"cdc_ether_register": 0, "cdc_ether_unregister": 0, "over_current": 0, "under_voltage": 0,
 	}
 	check := func(fingerprints, lastUptime float64) {

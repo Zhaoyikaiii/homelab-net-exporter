@@ -18,6 +18,7 @@ const (
 	USBRebootWindowSeconds = 60
 	USBDisconnect          = "disconnect"
 	USBFullSpeedBoot       = "fullspeed_boot"
+	USBHighSpeedEnum       = "highspeed_enum"
 	USBSuperSpeedEnum      = "superspeed_enum"
 	USBCDCRegister         = "cdc_ether_register"
 	USBCDCUnregister       = "cdc_ether_unregister"
@@ -27,7 +28,7 @@ const (
 	// These expressions are shared with BusyBox grep -E in the probe.
 	kernelLogPrefix  = `kern\.[[:alpha:]]+[[:space:]]+kernel:[[:space:]]+\[[[:space:]]*([0-9]+[.]?[0-9]*)\][[:space:]]+`
 	usbBusIDPattern  = `[0-9]+-[0-9.]+`
-	usbDeviceMessage = `usb (` + usbBusIDPattern + `): (USB disconnect|new full-speed USB device|new SuperSpeed USB device)`
+	usbDeviceMessage = `usb (` + usbBusIDPattern + `): (USB disconnect|new full-speed USB device|new high-speed USB device|new SuperSpeed USB device)`
 	cdcEtherMessage  = `cdc_ether (` + usbBusIDPattern + `):[0-9]+\.[0-9]+ [^[:space:]]+: (register|unregister) 'cdc_ether'`
 	usbPowerFault    = `over-current|under-voltage`
 )
@@ -516,6 +517,8 @@ func parseUSBLogMessage(message string) (eventType, busID string) {
 			return USBDisconnect, m[1]
 		case "new full-speed USB device":
 			return USBFullSpeedBoot, m[1]
+		case "new high-speed USB device":
+			return USBHighSpeedEnum, m[1]
 		case "new SuperSpeed USB device":
 			return USBSuperSpeedEnum, m[1]
 		}
@@ -539,41 +542,52 @@ func parseUSBLogMessage(message string) (eventType, busID string) {
 }
 
 // MatchUSBReboot returns the full-speed boot event for a completed CDC registration.
-// The companion bus uses the same port path as the original SuperSpeed bus.
+// Supports both USB 3.0 (SuperSpeed on companion bus with same port path) and
+// USB 2.0 (high-speed on the same bus as full-speed boot), including cable swaps
+// between USB 3.0 and USB 2.0 on the same physical port.
 func MatchUSBReboot(history []USBLogEvent, event USBLogEvent) (USBLogEvent, bool) {
 	if event.EventType != USBCDCRegister {
 		return USBLogEvent{}, false
 	}
 	var boot USBLogEvent
 	_, port, _ := strings.Cut(event.BusID, "-")
-	want := USBSuperSpeedEnum
+	stage := 0 // 0: enum (SuperSpeed or high-speed), 1: fullspeed_boot, 2: disconnect
+	var enumType string
 	before := event.KernelUptimeSec
 	for _, prev := range slices.Backward(history) {
 		if prev.KernelUptimeSec < event.KernelUptimeSec-USBRebootWindowSeconds {
 			break
 		}
 		sameBus := prev.BusID == event.BusID
+		_, prevPort, _ := strings.Cut(prev.BusID, "-")
 		if sameBus && prev.EventType == USBCDCRegister {
 			break // An earlier registration already closed this sequence.
 		}
-		if prev.EventType != want || prev.KernelUptimeSec > before {
+		if prev.KernelUptimeSec > before {
 			continue
 		}
-		switch want {
-		case USBSuperSpeedEnum:
-			if !sameBus {
+		switch stage {
+		case 0:
+			if !sameBus || (prev.EventType != USBSuperSpeedEnum && prev.EventType != USBHighSpeedEnum) {
 				continue
 			}
-			want = USBFullSpeedBoot
-		case USBFullSpeedBoot:
-			_, bootPort, _ := strings.Cut(prev.BusID, "-")
-			if sameBus || bootPort != port {
+			enumType = prev.EventType
+			stage = 1
+		case 1:
+			if prev.EventType != USBFullSpeedBoot || prevPort != port {
+				continue
+			}
+			// SuperSpeed uses a companion bus; high-speed shares the USB2 root hub bus.
+			if enumType == USBSuperSpeedEnum && sameBus {
+				continue
+			}
+			if enumType == USBHighSpeedEnum && !sameBus {
 				continue
 			}
 			boot = prev
-			want = USBDisconnect
-		case USBDisconnect:
-			if sameBus {
+			stage = 2
+		case 2:
+			if prev.EventType == USBDisconnect && prevPort == port {
 				return boot, true
 			}
 			continue

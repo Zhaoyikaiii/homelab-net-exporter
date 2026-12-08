@@ -137,7 +137,7 @@ Mon Jan  1 00:02:32 2024 kern.warn kernel: [  152.000] usb usb4-port3: over-curr
 Mon Jan  1 00:02:33 2024 kern.err kernel: [  153.000] Under-voltage detected!`
 
 const usbNoiseLog = `Mon Jan  1 00:02:34 2024 daemon.info app: [154.1] usb 4-3.1: USB disconnect
-Mon Jan  1 00:02:34 2024 kern.info kernel: [154.2] usb 3-3.1: new high-speed USB device number 6 using xhci-hcd
+Mon Jan  1 00:02:34 2024 kern.info kernel: [154.2] usb 3-3.1: new low-speed USB device number 6 using xhci-hcd
 Mon Jan  1 00:02:34 2024 kern.info kernel: [154.3] usbcore: registered new interface driver cdc_ether
 Mon Jan  1 00:02:34 2024 kern.info kernel: [154.4] cdc_ether 4-3.1:1.0 eth5: kevent 12 may have been dropped
 Mon Jan  1 00:02:34 2024 kern.info kernel: [invalid] usb 4-3.1: USB disconnect`
@@ -195,6 +195,10 @@ func TestUSBRebootFingerprint(tst *testing.T) {
 		{"register on another bus", []USBLogEvent{disconnect, boot, super}, USBLogEvent{40, USBCDCRegister, "9-2"}, false},
 		{"repeat registration", []USBLogEvent{disconnect, boot, super, register, {41, USBSuperSpeedEnum, "8-2"}}, USBLogEvent{42, USBCDCRegister, "8-2"}, false},
 		{"second boot on same port", []USBLogEvent{disconnect, boot, super, register, {41, USBDisconnect, "8-2"}, {45, USBFullSpeedBoot, "7-2"}, {50, USBSuperSpeedEnum, "8-2"}}, USBLogEvent{60, USBCDCRegister, "8-2"}, true},
+		{"usb2 high-speed reboot", []USBLogEvent{{10, USBDisconnect, "7-2"}, {14, USBFullSpeedBoot, "7-2"}, {22, USBHighSpeedEnum, "7-2"}}, USBLogEvent{35, USBCDCRegister, "7-2"}, true},
+		{"usb3 to usb2 cable swap reboot", []USBLogEvent{disconnect, {14, USBFullSpeedBoot, "7-2"}, {22, USBHighSpeedEnum, "7-2"}}, USBLogEvent{35, USBCDCRegister, "7-2"}, true},
+		{"usb2 ordinary reconnect", []USBLogEvent{{10, USBDisconnect, "7-2"}, {22, USBHighSpeedEnum, "7-2"}}, USBLogEvent{35, USBCDCRegister, "7-2"}, false},
+		{"usb2 boot on different bus", []USBLogEvent{{10, USBDisconnect, "7-2"}, {14, USBFullSpeedBoot, "8-2"}, {22, USBHighSpeedEnum, "7-2"}}, USBLogEvent{35, USBCDCRegister, "7-2"}, false},
 	} {
 		tst.Run(tc.name, func(tst *testing.T) {
 			if _, matched := MatchUSBReboot(tc.history, tc.end); matched != tc.want {

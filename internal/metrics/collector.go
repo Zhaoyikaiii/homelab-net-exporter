@@ -30,7 +30,7 @@ type vmPushState struct {
 }
 
 var usbEventTypes = [...]string{
-	cudy.USBDisconnect, cudy.USBFullSpeedBoot, cudy.USBSuperSpeedEnum,
+	cudy.USBDisconnect, cudy.USBFullSpeedBoot, cudy.USBHighSpeedEnum, cudy.USBSuperSpeedEnum,
 	cudy.USBCDCRegister, cudy.USBCDCUnregister, cudy.USBOverCurrent, cudy.USBUnderVoltage,
 }
 

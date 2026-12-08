@@ -20,8 +20,8 @@ Cudy's read-only SSH probe reads USB sysfs and the latest 200 matching kernel me
 | Metric | Meaning |
 | --- | --- |
 | `cudy_usb_device_devnum` | Current USB device number on the router. Select `{product="F50"}` to follow the modem across re-enumerations. |
-| `cudy_usb_kernel_events_total` | Counts events across all USB ports. The `event` label is one of `disconnect`, `fullspeed_boot`, `superspeed_enum`, `cdc_ether_register`, `cdc_ether_unregister`, `over_current`, or `under_voltage`. |
-| `cudy_usb_reboot_fingerprints_total` | Counts a disconnect followed by full-speed enumeration on the companion bus at the same port path, then SuperSpeed enumeration and CDC Ethernet registration on the original bus, all within 60 seconds. |
+| `cudy_usb_kernel_events_total` | Counts events across all USB ports. The `event` label is one of `disconnect`, `fullspeed_boot`, `highspeed_enum`, `superspeed_enum`, `cdc_ether_register`, `cdc_ether_unregister`, `over_current`, or `under_voltage`. |
+| `cudy_usb_reboot_fingerprints_total` | Counts a disconnect followed by full-speed BootROM enumeration, then SuperSpeed (USB 3.0 companion bus) or high-speed (USB 2.0 same bus) enumeration and CDC Ethernet registration on the same physical port, all within 60 seconds. |
 | `cudy_usb_last_reboot_kernel_uptime_seconds` | Router uptime at the registration that completed the latest fingerprint. Appears after the first match in each Cudy boot. |
 
 Counters start with the visible log tail when the exporter starts and keep their totals across Cudy reboots. Events that rotate out between probes can be missed.
