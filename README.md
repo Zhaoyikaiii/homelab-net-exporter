@@ -2,6 +2,10 @@
 
 Lightweight Prometheus exporter, VictoriaMetrics pusher, and Grafana dashboard suite for homelab networking — currently supporting **Cudy OpenWrt** routers (`TR3000`) and **ZTE F50** 5G CPEs (CLI binary: `beat`).
 
+![Four Grafana panels showing 5G and LTE signal strength and quality, cellular and USB throughput, and traffic totals](docs/images/f50-dashboard.png)
+
+The [ZTE F50 dashboard](deploy/grafana/dashboards/03-f50-5g-cpe.json) compares radio conditions with throughput on the Cudy USB uplink. This preview shows one hour of synthetic telemetry rendered in Grafana. [Set up or import the dashboard](#dashboards-victoriametrics--grafana).
+
 ## Features
 
 - **Cudy OpenWrt (SSH single-probe)**: board/firmware info, uptime, load, memory, root/tmp filesystems, per-CPU time, thermal zones, conntrack usage, attached USB link speeds, logical interfaces, per-device Rx/Tx byte/packet/error/drop counters, Wi-Fi radios and per-station RSSI/rate/airtime/bytes (enriched with DHCP hostnames & ARP IPs), `procd` services, and ICMP ping RTT/loss.
@@ -84,7 +88,7 @@ Open `http://127.0.0.1:3000` (anonymous viewer enabled; admin login `admin` / `a
 - `deploy/grafana/dashboards/02-cudy-router-wifi.json`: Cudy OpenWrt system breakdown, per-interface Rx/Tx and drop/error rates, Wi-Fi radio signal/noise, connected client table, RSSI and airtime trends.
 - `deploy/grafana/dashboards/03-f50-5g-cpe.json` covers ZTE F50 5G NR / LTE RSRP/RSRQ/SINR, serving cell metadata, the 5G neighbor cell table and RSRP comparison, direct Wi-Fi/USB LAN clients, cellular vs `eth2` throughput, monthly traffic, Cudy-to-F50 USB/ICMP link health, USB reboot fingerprints, and USB device number history.
 
-All three JSON files use a `${datasource}` Prometheus variable and can also be imported directly into an existing Grafana instance.
+To import the F50 dashboard into an existing Grafana instance, download the [F50 dashboard JSON](deploy/grafana/dashboards/03-f50-5g-cpe.json), open **Dashboards → New → Import**, upload the file, and select **Import**. Use the **Data Source** dropdown on the dashboard to select the Prometheus or VictoriaMetrics data source that holds your exporter metrics. All three dashboards use the `${datasource}` Prometheus variable.
 
 ## Example PromQL Queries
 
