@@ -45,6 +45,7 @@ var (
 
 // Snapshot represents one full telemetry sample from the Cudy OpenWrt router.
 type Snapshot struct {
+	Proxy        *ProxyHealth
 	CollectedAt  time.Time
 	Board        BoardInfo
 	System       SystemInfo
@@ -247,6 +248,10 @@ type PingResult struct {
 func ParseProbeOutput(raw string, collectedAt time.Time) (Snapshot, error) {
 	sections := splitSections(raw)
 	snapshot := Snapshot{CollectedAt: collectedAt}
+	var proxy ProxyHealth
+	if json.Unmarshal([]byte(sections["PROXY"]), &proxy) == nil && proxy.Active != "" {
+		snapshot.Proxy = &proxy
+	}
 
 	if boardText := sections["BOARD"]; boardText != "" {
 		snapshot.Board = parseBoard(boardText)
@@ -1098,6 +1103,7 @@ func BuildProbeCommand(services []string, pingTargets []string, pingCount int) s
 		pingCount = 2
 	}
 	var builder strings.Builder
+	builder.WriteString("echo '===PROXY==='; cat /tmp/us-home-health/state 2>/dev/null || true; echo; ")
 	builder.WriteString("echo '===BOARD==='; ubus call system board 2>/dev/null || true; ")
 	builder.WriteString("echo '===SYSINFO==='; ubus call system info 2>/dev/null || true; ")
 	builder.WriteString("echo '===PROCSTAT==='; cat /proc/stat 2>/dev/null || true; ")

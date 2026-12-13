@@ -430,6 +430,9 @@ func (collector *Collector) UpdateVMPush(samples int, duration time.Duration, er
 
 // Describe sends all static metric descriptors to Prometheus.
 func (collector *Collector) Describe(ch chan<- *prometheus.Desc) {
+	for _, desc := range proxyDescriptors {
+		ch <- desc
+	}
 	for _, desc := range []*prometheus.Desc{
 		collector.descScrapeUp, collector.descScrapeDuration, collector.descScrapeLastSuccess, collector.descScrapeErrors,
 		collector.descVMPushUp, collector.descVMPushDuration, collector.descVMPushLastSuccess, collector.descVMPushErrors, collector.descVMPushSamples,
@@ -516,6 +519,7 @@ func (collector *Collector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (collector *Collector) collectCudy(ch chan<- prometheus.Metric, snap cudy.Snapshot, usbMetrics usbLogMetrics) {
+	collectProxy(ch, snap)
 	board := snap.Board
 	if board.Model != "" || board.Hostname != "" || board.Version != "" {
 		ch <- prometheus.MustNewConstMetric(collector.descCudyBoardInfo, prometheus.GaugeValue, 1, board.Model, board.BoardName, board.Hostname, board.Kernel, board.Version, board.Revision, board.Target)

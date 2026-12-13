@@ -72,6 +72,23 @@ scrape_configs:
 - `VM_URL=http://127.0.0.1:8428` (`format: auto`): pushes gzip-compressed Prometheus exposition text to `/api/v1/import/prometheus`.
 - `VM_URL=http://127.0.0.1:8428/api/v1/write` or `VM_FORMAT=remote_write`: pushes Snappy-compressed Prometheus Remote Write 1.0 protobuf to `/api/v1/write`.
 
+## Optional Cudy proxy telemetry
+
+The existing SSH probe reads the selector's atomic JSON snapshot at `/tmp/us-home-health/state`. Beat never connects to the proxy controller or runs additional latency probes. Missing or invalid state omits this family without failing the Cudy scrape. The active node label is visible to dashboard viewers. Use display names without credentials.
+
+The Cudy dashboard shows the selected node, the latest 30-second probe, cooling nodes, and automatic changes by reason. Full rankings use three samples every five minutes. Preferred nodes are below 300 ms and reserves are 300–400 ms inclusive. The tier counts reflect the last ranking, while cooldowns are evaluated at scrape time.
+
+| Metric | Meaning |
+|---|---|
+| `cudy_proxy_active_timestamp_seconds{node}` | Latest observation of the selected node |
+| `cudy_proxy_probe_success`, `cudy_proxy_delay_seconds` | Healthy if a positive delay was recorded within 90 seconds. Delay is absent otherwise. |
+| `cudy_proxy_consecutive_failures`, `cudy_proxy_probe_failures_total` | Pending failures and cumulative failed health checks |
+| `cudy_proxy_switches_total{reason}` | Changes due to `failover` or `ranking` |
+| `cudy_proxy_cooldown_nodes`, `cudy_proxy_eligible_nodes{tier}` | Active exclusions and latest preferred/reserve counts |
+| `cudy_proxy_{probe,ranking,last_switch}_timestamp_seconds` | Unix timestamps, zero before the first corresponding event |
+
+Counters start when selector instrumentation is installed and reset when router tmpfs is cleared. No historical backfill is performed.
+
 ## Dashboards (VictoriaMetrics + Grafana)
 
 Configure local credential mounts via `deploy/.env` (see `deploy/.env.example`), build the Linux exporter binary, and start the full stack (VictoriaMetrics `127.0.0.1:8428`, beat exporter `127.0.0.1:9108`, Grafana `127.0.0.1:3000`):
