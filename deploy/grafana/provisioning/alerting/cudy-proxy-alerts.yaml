@@ -1,0 +1,413 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Cudy Proxy Health
+    folder: HomeLab Network
+    interval: 30s
+    rules:
+      - uid: cudy-proxy-probe-down
+        title: Cudy Proxy Probe Down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: cudy_proxy_probe_success
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: Cudy active proxy probe failed for over 1 minute
+          description: Current US-Home proxy node failed consecutive Google 204 health checks (cudy_proxy_probe_success=0). Check current node, failover state, and F50 uplink on the Cudy dashboard.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "17"
+        labels:
+          severity: critical
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-probe-flapping
+        title: Cudy Proxy Probe Flapping
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: increase(cudy_proxy_probe_failures_total[15m])
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 2
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: Cudy proxy probe failed at least 3 times in 15 minutes
+          description: Active proxy node experienced {{ $values.A }} failed Google 204 health checks in the last 15 minutes. Transient probe drops can interrupt long-lived AI/CLI connections even without a node switch.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "24"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-frequent-failover
+        title: Cudy Proxy Frequent Failover
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: increase(cudy_proxy_switches_total{reason="failover"}[15m])
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: Cudy proxy triggered multiple failover switches in 15 minutes
+          description: Cudy selector performed {{ $values.A }} failover switches in the last 15 minutes. Check upstream F50 stability and US-Home subscription health.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "20"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-high-latency
+        title: Cudy Proxy High Latency
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: cudy_proxy_delay_seconds
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0.4
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: Cudy active proxy latency above 400ms for 3 minutes
+          description: Active US-Home node delay stayed at {{ $values.A }}s (> 0.4s reserve threshold) for 3 minutes.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "22"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-cooldown-surge
+        title: Cudy Proxy Cooldown Surge
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: cudy_proxy_cooldown_nodes
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 2
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: 3 or more US-Home proxy nodes are in cooldown
+          description: "{{ $values.A }} proxy nodes are currently excluded in 900s cooldown, indicating widespread US node instability or upstream F50 packet loss."
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "19"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-probe-stale
+        title: Cudy Proxy Probe Stale
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: time() - (cudy_proxy_probe_timestamp_seconds > 0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 120
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: Cudy proxy health probe has not updated for over 120 seconds
+          description: Last Cudy proxy probe is {{ $values.A }}s old. Check Cudy cron jobs (us-auto-stage/health.sh) and Nikki controller reachability.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "17"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false
+
+      - uid: cudy-proxy-eligible-pool-low
+        title: Cudy Proxy Eligible Pool Low
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: sum(cudy_proxy_eligible_nodes{tier=~"preferred|reserve"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 5
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Fewer than 5 healthy US-Home nodes (<= 400ms) available
+          description: Only {{ $values.A }} non-cooled preferred/reserve US-Home nodes remained under 400ms in the latest full rankings for 5 minutes.
+          __dashboardUid__: cudy-router-wifi
+          __panelId__: "23"
+        labels:
+          severity: warning
+          component: cudy-proxy
+        isPaused: false

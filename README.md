@@ -107,6 +107,18 @@ Open `http://127.0.0.1:3000` (anonymous viewer enabled; admin login `admin` / `a
 
 To import the F50 dashboard into an existing Grafana instance, download the [F50 dashboard JSON](deploy/grafana/dashboards/03-f50-5g-cpe.json), open **Dashboards → New → Import**, upload the file, and select **Import**. Use the **Data Source** dropdown on the dashboard to select the Prometheus or VictoriaMetrics data source that holds your exporter metrics. All three dashboards use the `${datasource}` Prometheus variable.
 
+### Provisioned Alert Rules
+
+Grafana Unified Alerting rules for Cudy proxy stability live in `deploy/grafana/provisioning/alerting/cudy-proxy-alerts.yaml` (evaluated every 30s against VictoriaMetrics, linked to panels in `02-cudy-router-wifi.json`, with `noDataState: OK` so Mac sleep does not trigger false alarms):
+
+- **Cudy Proxy Probe Down** (`critical`, `1m`): `cudy_proxy_probe_success < 1`
+- **Cudy Proxy Probe Flapping** (`warning`, `1m`): `increase(cudy_proxy_probe_failures_total[15m]) > 2`
+- **Cudy Proxy Frequent Failover** (`warning`, `0s`): `increase(cudy_proxy_switches_total{reason="failover"}[15m]) > 1`
+- **Cudy Proxy High Latency** (`warning`, `3m`): `cudy_proxy_delay_seconds > 0.4`
+- **Cudy Proxy Cooldown Surge** (`warning`, `1m`): `cudy_proxy_cooldown_nodes > 2`
+- **Cudy Proxy Probe Stale** (`warning`, `1m`): `time() - (cudy_proxy_probe_timestamp_seconds > 0) > 120`
+- **Cudy Proxy Eligible Pool Low** (`warning`, `5m`): `sum(cudy_proxy_eligible_nodes{tier=~"preferred|reserve"}) < 5`
+
 ## Example PromQL Queries
 
 ```promql
